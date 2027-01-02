@@ -72,14 +72,20 @@ public class SpywareController : ControllerBase
             totalSuspects = keyloggerSuspects.Count + screenCaptureSuspects.Count + memoryThreats.Count,
             capabilities = new
             {
-                keyloggerStatus = "LIMITED_USER_MODE_UNSUPPORTED",
-                keyloggerLimitation = Win32HookApi.KeyloggerDetectionLimitation,
-                keyloggerDetection = Win32HookApi.KeyloggerDetectionLimitation,
+                keyloggerStatus = OperatingSystem.IsLinux() ? "ACTIVE_EVDEV_FD_HEURISTIC" : "LIMITED_USER_MODE_UNSUPPORTED",
+                keyloggerLimitation = OperatingSystem.IsLinux()
+                    ? "LINUX EVDEV HEURISTIC: Inspects /proc/<pid>/fd for unexpected processes holding /dev/input/event* handles (requires root or CAP_DAC_READ_SEARCH for cross-user processes)."
+                    : Win32HookApi.KeyloggerDetectionLimitation,
+                keyloggerDetection = OperatingSystem.IsLinux()
+                    ? "Inspects /proc/<pid>/fd for unexpected /dev/input/event* handles."
+                    : Win32HookApi.KeyloggerDetectionLimitation,
                 screenCaptureStatus = "HEURISTIC_NAME_AND_PATH_ONLY",
                 screenCaptureLimitation = Win32HookApi.ScreenCaptureDetectionLimitation,
                 screenCaptureDetection = Win32HookApi.ScreenCaptureDetectionLimitation,
                 memoryScannerStatus = "ACTIVE_HEURISTIC_NO_AUTO_KILL",
-                memoryScanner = "Scans full x64 user-mode VA space for unbacked PE headers (MZ+PE), non-JIT RWX shellcode, and runtime-modified MEM_IMAGE RWX regions while excluding cryptographically verified JIT/CLR runtimes."
+                memoryScanner = OperatingSystem.IsLinux()
+                    ? "Scans /proc/<pid>/maps and /proc/<pid>/mem for fileless memfd ELF execution, unbacked anonymous ELF headers, deleted-binary mappings, and non-JIT RWX shellcode."
+                    : "Scans full x64 user-mode VA space for unbacked PE headers (MZ+PE), non-JIT RWX shellcode, and runtime-modified MEM_IMAGE RWX regions while excluding cryptographically verified JIT/CLR runtimes."
             }
         });
     }

@@ -1,0 +1,26 @@
+[Unit]
+Description=IFX / SysGuard Local-First EDR Host Defense Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sysguard
+ExecStart=/opt/sysguard/SysGuard.Backend
+Restart=on-failure
+RestartSec=3
+
+# Dedicated persistent data directory (/var/lib/sysguard)
+StateDirectory=sysguard
+StateDirectoryMode=0700
+Environment=SYSGUARD_DATA_DIR=/var/lib/sysguard
+Environment=ASPNETCORE_ENVIRONMENT=Production
+
+# Least-privilege Linux capabilities for full /proc inspection, memory scanning,
+# socket termination (ss -K), and nftables/iptables firewall management.
+AmbientCapabilities=CAP_SYS_PTRACE CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_KILL
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_KILL
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -60,16 +60,25 @@ namespace SysGuard.Tests
         [Fact]
         public void LocalApiSecurityManager_TokenFile_HasStrictDaclProtection()
         {
-            string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            string tokenPath = System.IO.Path.Combine(programData, "SysGuard", "Security", "session.token");
+            string tokenPath = System.IO.Path.Combine(
+                SysGuard.Backend.Services.Native.PlatformPaths.GetSecurityDirectory(),
+                "session.token");
 
             if (System.IO.File.Exists(tokenPath))
             {
-                var fileInfo = new System.IO.FileInfo(tokenPath);
-                var fileSecurity = fileInfo.GetAccessControl();
+                if (OperatingSystem.IsWindows())
+                {
+                    var fileInfo = new System.IO.FileInfo(tokenPath);
+                    var fileSecurity = fileInfo.GetAccessControl();
 
-                // Verifies that DACL inheritance is stripped (isProtected == true)
-                Assert.True(fileSecurity.AreAccessRulesProtected);
+                    // Verifies that DACL inheritance is stripped (isProtected == true)
+                    Assert.True(fileSecurity.AreAccessRulesProtected);
+                }
+                else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                {
+                    var mode = System.IO.File.GetUnixFileMode(tokenPath);
+                    Assert.Equal(System.IO.UnixFileMode.UserRead | System.IO.UnixFileMode.UserWrite, mode);
+                }
             }
         }
     }

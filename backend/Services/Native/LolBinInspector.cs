@@ -202,6 +202,105 @@ public static partial class LolBinInspector
             }
         }
 
+        // 8. Linux POSIX shells (sh/bash/dash/zsh/ksh): reverse shells, curl|sh cradles, /dev/tcp sockets, or base64|sh
+        if (proc is "sh" or "bash" or "dash" or "zsh" or "ksh")
+        {
+            bool hasDevTcp = lowerCmd.Contains("/dev/tcp/") || lowerCmd.Contains("/dev/udp/");
+            bool hasPipeToShell = (lowerCmd.Contains("curl ") || lowerCmd.Contains("wget ")) &&
+                                  HasRemoteUrl(lowerCmd) &&
+                                  (lowerCmd.Contains("| sh") || lowerCmd.Contains("|sh") ||
+                                   lowerCmd.Contains("| bash") || lowerCmd.Contains("|bash"));
+            bool hasBase64Shell = lowerCmd.Contains("base64") &&
+                                  (lowerCmd.Contains(" -d") || lowerCmd.Contains("--decode")) &&
+                                  (lowerCmd.Contains("| sh") || lowerCmd.Contains("|sh") ||
+                                   lowerCmd.Contains("| bash") || lowerCmd.Contains("|bash"));
+            bool hasInteractiveRedirect = lowerCmd.Contains(" -i") &&
+                                          (lowerCmd.Contains(">&") || lowerCmd.Contains("0>&1") || lowerCmd.Contains("mkfifo"));
+
+            if (hasDevTcp || hasPipeToShell || hasBase64Shell || hasInteractiveRedirect)
+            {
+                return new LolBinFinding(
+                    hasDevTcp || hasInteractiveRedirect ? "LOLBIN_LINUX_REVERSE_SHELL" : "LOLBIN_LINUX_SHELL_CRADLE",
+                    processName,
+                    "T1059.004 — Unix Shell Reverse Shell / Remote Execution Cradle",
+                    "Critical",
+                    "High",
+                    hasDevTcp || hasInteractiveRedirect
+                        ? $"{processName} invoked with interactive reverse-shell redirection (/dev/tcp or FIFO)."
+                        : $"{processName} invoked with piped remote download or Base64 decode-to-shell cradle.",
+                    commandLine,
+                    null,
+                    true);
+            }
+        }
+
+        // 9. Linux netcat / ncat / socat interactive shell execution
+        if (proc is "nc" or "ncat" or "netcat" or "socat")
+        {
+            bool ncExec = (lowerCmd.Contains(" -e ") || lowerCmd.Contains(" -c ") || lowerCmd.Contains("--sh-exec")) &&
+                          (lowerCmd.Contains("/bin/sh") || lowerCmd.Contains("/bin/bash") || lowerCmd.Contains("sh"));
+            bool socatExec = proc == "socat" && lowerCmd.Contains("exec:") &&
+                             (lowerCmd.Contains("tcp:") || lowerCmd.Contains("tcp4:") || lowerCmd.Contains("tcp6:"));
+
+            if (ncExec || socatExec)
+            {
+                return new LolBinFinding(
+                    "LOLBIN_LINUX_NETCAT_SHELL",
+                    processName,
+                    "T1059.004 / T1095 — Netcat / Socat Reverse Shell",
+                    "Critical",
+                    "High",
+                    $"{processName} invoked to bind or connect an interactive system shell over the network.",
+                    commandLine,
+                    null,
+                    true);
+            }
+        }
+
+        // 10. Linux scripting interpreters (python/perl/ruby/php) executing inline socket/pty reverse shells
+        if (proc is "python" or "python3" or "perl" or "ruby" or "php")
+        {
+            bool hasSocket = lowerCmd.Contains("socket") || lowerCmd.Contains("fsockopen") || lowerCmd.Contains("tcpsocket");
+            bool hasShellSpawn = lowerCmd.Contains("/bin/sh") || lowerCmd.Contains("/bin/bash") ||
+                                 lowerCmd.Contains("pty.spawn") || lowerCmd.Contains("os.dup2") ||
+                                 lowerCmd.Contains("subprocess.call");
+
+            if (hasSocket && hasShellSpawn)
+            {
+                return new LolBinFinding(
+                    "LOLBIN_SCRIPT_REVERSE_SHELL",
+                    processName,
+                    "T1059.006 — Script Interpreter Reverse Shell",
+                    "Critical",
+                    "High",
+                    $"{processName} executed an inline socket-backed shell/PTY reverse connection.",
+                    commandLine,
+                    null,
+                    true);
+            }
+        }
+
+        // 11. curl / wget staging executable payloads directly into volatile Linux /tmp or /dev/shm directories
+        if (proc is "curl" or "wget")
+        {
+            bool writesToVolatile = (lowerCmd.Contains(" -o ") || lowerCmd.Contains(" -o/") || lowerCmd.Contains(" --output")) &&
+                                    (lowerCmd.Contains("/tmp/") || lowerCmd.Contains("/dev/shm/") || lowerCmd.Contains("/var/tmp/"));
+            if (HasRemoteUrl(lowerCmd) && writesToVolatile &&
+                (lowerCmd.Contains("chmod +x") || lowerCmd.Contains(".sh") || lowerCmd.Contains(".elf")))
+            {
+                return new LolBinFinding(
+                    "LOLBIN_LINUX_REMOTE_STAGER",
+                    processName,
+                    "T1105 — Ingress Tool Transfer to Volatile Directory",
+                    "Critical",
+                    "Medium",
+                    $"{processName} staged remote executable/script payload directly into a volatile Linux temp directory.",
+                    commandLine,
+                    null,
+                    true);
+            }
+        }
+
         return null;
     }
 
@@ -300,7 +399,10 @@ public static partial class LolBinInspector
         lowerCmd.Contains(@"%temp%") ||
         lowerCmd.Contains(@"%tmp%") ||
         lowerCmd.Contains(@"\users\public\") ||
-        lowerCmd.Contains(@"\downloads\");
+        lowerCmd.Contains(@"\downloads\") ||
+        lowerCmd.Contains("/tmp/") ||
+        lowerCmd.Contains("/var/tmp/") ||
+        lowerCmd.Contains("/dev/shm/");
 
     [GeneratedRegex(@"(?:^|\s)(?:-|/)(?:e|ec|en|enc|enco|encoded|encodedcommand)\s+([""']?[A-Za-z0-9+/=]{8,}[""']?)", RegexOptions.IgnoreCase)]
     private static partial Regex EncodedFlagRegex();

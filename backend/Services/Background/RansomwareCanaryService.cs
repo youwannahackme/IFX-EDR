@@ -37,15 +37,7 @@ public class RansomwareCanaryService : BackgroundService
 
         try
         {
-            string docsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            string desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            string picturesPath = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-            string downloadsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-
-            var targetDirs = new List<string> { docsPath, desktopPath, picturesPath, downloadsPath }
-                .Where(Directory.Exists)
-                .Distinct()
-                .ToList();
+            var targetDirs = PlatformPaths.GetCanaryTargetDirectories();
 
             foreach (var dir in targetDirs)
             {
@@ -162,7 +154,7 @@ public class RansomwareCanaryService : BackgroundService
         string? processName,
         string? exePath)
     {
-        if (culpritPid <= 4 || culpritPid == Environment.ProcessId || string.IsNullOrWhiteSpace(processName))
+        if (PlatformPaths.IsSystemOrKernelPid(culpritPid) || culpritPid == Environment.ProcessId || string.IsNullOrWhiteSpace(processName))
         {
             return (0, "UNKNOWN", "Source Process: UNKNOWN (Instantaneous Encryption / Handle Closed)");
         }
@@ -170,7 +162,9 @@ public class RansomwareCanaryService : BackgroundService
         if (Win32TrustedBaseline.IsCriticalWindowsProcess(processName, exePath) ||
             processName.Equals("searchindexer", StringComparison.OrdinalIgnoreCase) ||
             processName.Equals("msmpeng", StringComparison.OrdinalIgnoreCase) ||
-            processName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+            processName.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
+            processName.Equals("tracker-miner-fs", StringComparison.OrdinalIgnoreCase) ||
+            processName.Equals("baloo_file", StringComparison.OrdinalIgnoreCase))
         {
             return (0, "UNKNOWN", "Unverified_System_Scanner (Not Attributed)");
         }
@@ -186,8 +180,11 @@ public class RansomwareCanaryService : BackgroundService
             {
                 string seedData = $"{CANARY_HEADER}\nCONFIDENTIAL FINANCIAL AUDIT & CIPHER VAULT KEYS\nSTATIC_INTEGRITY_MARKER=SYSGUARD_CANARY_ACTIVE\nCreated: {DateTime.UtcNow:O}\n";
                 File.WriteAllText(path, seedData);
-                var fileInfo = new FileInfo(path);
-                fileInfo.Attributes |= FileAttributes.Hidden;
+                if (OperatingSystem.IsWindows())
+                {
+                    var fileInfo = new FileInfo(path);
+                    fileInfo.Attributes |= FileAttributes.Hidden;
+                }
             }
 
             if (File.Exists(path))
@@ -250,7 +247,7 @@ public class RansomwareCanaryService : BackgroundService
         string? rawName = null;
         string? exePath = null;
         DateTime? creationTime = null;
-        if (culpritPid > 4 && culpritPid != Environment.ProcessId)
+        if (!PlatformPaths.IsSystemOrKernelPid(culpritPid) && culpritPid != Environment.ProcessId)
         {
             try
             {

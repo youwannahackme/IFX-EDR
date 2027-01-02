@@ -24,7 +24,8 @@ public class StealerProtectionService : BackgroundService
     private static readonly HashSet<string> SensitiveTargetFiles = new(StringComparer.OrdinalIgnoreCase)
     {
         "Login Data", "Login Data-journal", "Web Data", "Web Data-journal",
-        "Cookies", "Cookies-journal", "Local State", "logins.json", "key4.db"
+        "Cookies", "Cookies-journal", "Local State", "logins.json", "key4.db",
+        "cert9.db", "id_rsa", "id_ed25519", "id_ecdsa", "credentials", "pubring.kbx", "secring.gpg"
     };
 
     public StealerProtectionService(IServiceScopeFactory scopeFactory, TelemetryWebSocketHub wsHub)
@@ -39,23 +40,10 @@ public class StealerProtectionService : BackgroundService
 
         try
         {
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-
-            var browserDirectories = new List<string>
-            {
-                // Chrome
-                Path.Combine(localAppData, "Google", "Chrome", "User Data"),
-                Path.Combine(localAppData, "Google", "Chrome", "User Data", "Default"),
-                // Edge
-                Path.Combine(localAppData, "Microsoft", "Edge", "User Data"),
-                Path.Combine(localAppData, "Microsoft", "Edge", "User Data", "Default"),
-                // Brave
-                Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data"),
-                Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "Default"),
-                // Firefox
-                Path.Combine(appData, "Mozilla", "Firefox", "Profiles")
-            };
+            var browserDirectories = PlatformPaths.GetBrowserCredentialDirectories()
+                .Select(b => b.DirectoryPath)
+                .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+                .ToList();
 
             int activeCount = 0;
             foreach (var dir in browserDirectories)
@@ -81,9 +69,9 @@ public class StealerProtectionService : BackgroundService
             }
 
             // 2. Deploy Dedicated Synthetic Decoy Honeypot Traps
-            DeploySyntheticHoneypots(localAppData);
+            DeploySyntheticHoneypots(PlatformPaths.GetHoneypotBaseDirectory());
 
-            Console.WriteLine($"[StealerShield] Guard active on {activeCount} browser credential repositories and dedicated honeypots.");
+            Console.WriteLine($"[StealerShield] Guard active on {activeCount} credential repositories and dedicated honeypots.");
         }
         catch (Exception ex)
         {
@@ -102,11 +90,10 @@ public class StealerProtectionService : BackgroundService
         }
     }
 
-    private void DeploySyntheticHoneypots(string localAppData)
+    private void DeploySyntheticHoneypots(string honeypotBase)
     {
         try
         {
-            string honeypotBase = Path.Combine(localAppData, "SysGuard", "Honeypots");
             string walletDir = Path.Combine(honeypotBase, "crypto_wallets");
             string secretsDir = Path.Combine(honeypotBase, "secrets");
             string awsDir = Path.Combine(honeypotBase, "aws");
@@ -179,7 +166,7 @@ public class StealerProtectionService : BackgroundService
         string? exePath = null;
         DateTime? creationTime = null;
 
-        if (culpritPid > 4 && culpritPid != Environment.ProcessId)
+        if (!PlatformPaths.IsSystemOrKernelPid(culpritPid) && culpritPid != Environment.ProcessId)
         {
             try
             {
@@ -268,7 +255,7 @@ public class StealerProtectionService : BackgroundService
         if (!SensitiveTargetFiles.Contains(fileName)) return;
 
         int culpritPid = Win32RestartManagerApi.FindProcessLockingFile(e.FullPath);
-        if (culpritPid <= 4 || culpritPid == Environment.ProcessId) return;
+        if (PlatformPaths.IsSystemOrKernelPid(culpritPid) || culpritPid == Environment.ProcessId) return;
 
         string? rawName = null;
         string? exePath = null;

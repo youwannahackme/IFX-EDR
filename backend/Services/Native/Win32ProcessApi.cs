@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -159,7 +162,13 @@ public static class Win32ProcessApi
     /// </summary>
     public static bool IsProcessElevated(int pid, out string elevationTypeStr)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.IsProcessElevated(pid, out elevationTypeStr);
+        }
+
         elevationTypeStr = "Standard";
+        if (!OperatingSystem.IsWindows()) return false;
         if (pid <= 4)
         {
             elevationTypeStr = "System";
@@ -265,6 +274,21 @@ public static class Win32ProcessApi
     /// </summary>
     public static string GetProcessExecutablePath(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.GetProcessExecutablePath(pid);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                return p.MainModule?.FileName ?? p.ProcessName;
+            }
+            catch { return string.Empty; }
+        }
+
         if (pid <= 4) return "System";
 
         IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -304,6 +328,12 @@ public static class Win32ProcessApi
     /// </summary>
     public static string GetProcessCommandLine(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.GetProcessCommandLine(pid);
+        }
+
+        if (!OperatingSystem.IsWindows()) return string.Empty;
         if (pid <= 4) return string.Empty;
 
         const int ProcessCommandLineInformation = 60;
@@ -346,7 +376,14 @@ public static class Win32ProcessApi
             }
         }
 
-        // Fallback to WMI Win32_Process
+        // Fallback to WMI Win32_Process (isolated helper so System.Management is never JIT-loaded on Linux)
+        return GetProcessCommandLineWmiFallback(pid);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string GetProcessCommandLineWmiFallback(int pid)
+    {
         try
         {
             using var searcher = new System.Management.ManagementObjectSearcher(
@@ -370,7 +407,13 @@ public static class Win32ProcessApi
     /// </summary>
     public static Dictionary<int, int> GetProcessParentMap()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.GetProcessParentMap();
+        }
+
         var map = new Dictionary<int, int>();
+        if (!OperatingSystem.IsWindows()) return map;
         IntPtr hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (hSnapshot == IntPtr.Zero || hSnapshot == new IntPtr(-1))
             return map;
@@ -452,6 +495,12 @@ public static class Win32ProcessApi
     /// </summary>
     public static bool SuspendProcess(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.SuspendProcess(pid);
+        }
+
+        if (!OperatingSystem.IsWindows()) return false;
         IntPtr hProcess = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
         if (hProcess == IntPtr.Zero) return false;
         try
@@ -469,6 +518,12 @@ public static class Win32ProcessApi
     /// </summary>
     public static bool ResumeProcess(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.ResumeProcess(pid);
+        }
+
+        if (!OperatingSystem.IsWindows()) return false;
         IntPtr hProcess = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
         if (hProcess == IntPtr.Zero) return false;
         try
@@ -486,6 +541,22 @@ public static class Win32ProcessApi
     /// </summary>
     public static bool KillProcess(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.KillProcess(pid);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.Kill();
+                return true;
+            }
+            catch { return false; }
+        }
+
         IntPtr hProcess = OpenProcess(PROCESS_TERMINATE, false, pid);
         if (hProcess == IntPtr.Zero)
         {
@@ -516,6 +587,12 @@ public static class Win32ProcessApi
     /// </summary>
     public static DateTime? GetProcessCreationTimeUtc(int pid)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxProcessApi.GetProcessCreationTimeUtc(pid);
+        }
+
+        if (!OperatingSystem.IsWindows()) return null;
         if (pid <= 4) return null;
         IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (hProcess == IntPtr.Zero) hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, false, pid);
@@ -554,6 +631,7 @@ public static class Win32ProcessApi
     /// Retrieves the Windows SecurityIdentifier (TokenUser SID) of the specified PID.
     /// Returns null if the process cannot be opened or its token cannot be queried (fail closed).
     /// </summary>
+    [SupportedOSPlatform("windows")]
     public static SecurityIdentifier? GetProcessOwnerSid(int pid)
     {
         if (pid <= 4) return null;
@@ -638,9 +716,11 @@ public static class Win32ProcessApi
         int? currentAgentPid = null)
     {
         int selfPid = currentAgentPid ?? Environment.ProcessId;
-        if (expectedPid <= 4)
+        if (PlatformPaths.IsSystemOrKernelPid(expectedPid))
         {
-            reason = "System idle / kernel process (PID <= 4) is protected";
+            reason = OperatingSystem.IsLinux()
+                ? "Init / kernel process (PID <= 1) is protected"
+                : "System idle / kernel process (PID <= 4) is protected";
             return false;
         }
         if (expectedPid == selfPid)
@@ -737,9 +817,11 @@ public static class Win32ProcessApi
         DateTime? expectedCreationTime,
         out string reason)
     {
-        if (pid <= 4)
+        if (PlatformPaths.IsSystemOrKernelPid(pid))
         {
-            reason = "System idle / kernel process (PID <= 4) is protected";
+            reason = OperatingSystem.IsLinux()
+                ? "Init / kernel process (PID <= 1) is protected"
+                : "System idle / kernel process (PID <= 4) is protected";
             return false;
         }
         if (pid == Environment.ProcessId)

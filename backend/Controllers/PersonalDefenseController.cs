@@ -25,24 +25,15 @@ public class PersonalDefenseController : ControllerBase
         var activeStreams = Win32PeripheralApi.GetActivePrivacyDevices();
         var keyboards = Win32PeripheralApi.GetConnectedKeyboards();
 
-        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var detectedBrowsers = PlatformPaths.GetBrowserCredentialDirectories()
+            .Where(b => Directory.Exists(b.DirectoryPath))
+            .Select(b => b.BrowserName)
+            .Distinct()
+            .ToList();
 
-        var detectedBrowsers = new List<string>();
-        if (Directory.Exists(Path.Combine(localAppData, "Google", "Chrome", "User Data"))) detectedBrowsers.Add("Google Chrome");
-        if (Directory.Exists(Path.Combine(localAppData, "Microsoft", "Edge", "User Data"))) detectedBrowsers.Add("Microsoft Edge");
-        if (Directory.Exists(Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "User Data"))) detectedBrowsers.Add("Brave Browser");
-        if (Directory.Exists(Path.Combine(appData, "Mozilla", "Firefox", "Profiles"))) detectedBrowsers.Add("Mozilla Firefox");
+        var canaryDirs = PlatformPaths.GetCanaryTargetDirectories();
 
-        var canaryDirs = new List<string>
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
-        }.Where(Directory.Exists).ToList();
-
-        string honeypotBase = Path.Combine(localAppData, "SysGuard", "Honeypots");
+        string honeypotBase = PlatformPaths.GetHoneypotBaseDirectory();
         int honeypotCount = 0;
         if (Directory.Exists(honeypotBase))
         {

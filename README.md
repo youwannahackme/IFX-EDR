@@ -1,14 +1,14 @@
 <div align="center">
   <img src="frontend/public/ifx-logo.svg" alt="IFX Logo" width="88" height="88" />
   <h1>IFX</h1>
-  <p><strong>Local-First Windows Host Defense, Real-Time Telemetry, Forensic Vault &amp; Local AI Security Analyst</strong></p>
+  <p><strong>Local-First Windows &amp; Linux Host Defense, Real-Time Telemetry, Forensic Vault &amp; Local AI Security Analyst</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-db2777?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11 x64" />
-    <img src="https://img.shields.io/badge/.NET-10.0%20Windows-9d174d?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(x64%2FARM64)-db2777?style=for-the-badge" alt="Windows and Linux" />
+    <img src="https://img.shields.io/badge/.NET-10.0%20Cross--Platform-9d174d?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
     <img src="https://img.shields.io/badge/React-19%20%2B%20TypeScript-ec4899?style=for-the-badge&logo=react&logoColor=white" alt="React 19 + TypeScript" />
     <img src="https://img.shields.io/badge/Local%20AI-Ollama%20%2F%20Qwen3%208B-7e22ce?style=for-the-badge" alt="Ollama Local AI" />
-    <img src="https://img.shields.io/badge/Vault-AES--256--GCM%20%2B%20DPAPI-059669?style=for-the-badge" alt="AES-256-GCM Encrypted" />
+    <img src="https://img.shields.io/badge/Vault-AES--256--GCM%20%2B%20DPAPI%2FSGLK1-059669?style=for-the-badge" alt="AES-256-GCM Encrypted" />
   </p>
 
   <p>
@@ -25,7 +25,7 @@
 
 ## ✨ Overview
 
-**IFX** is a personal, local-first Windows Endpoint Detection & Response (EDR) platform and real-time web operations console built for **Windows 10 and Windows 11 (x64)**. It combines native Win32 security telemetry, live geographic socket visualization, cryptographic Authenticode & virtual-memory inspection, ransomware/infostealer tripwires, a tamper-evident encrypted forensic vault, and a strictly local, read-only AI Security Analyst powered by Ollama.
+**IFX** is a personal, local-first Endpoint Detection & Response (EDR) platform and real-time web operations console built for **Windows 10/11 (x64)** and **Linux (`x64` / `arm64`)**. It combines native Win32 and Linux `/proc` / `nftables` / `systemd` security telemetry, live geographic socket visualization, cryptographic Authenticode & ELF/package integrity verification, virtual-memory inspection, ransomware/infostealer tripwires, a tamper-evident encrypted forensic vault, and a strictly local, read-only AI Security Analyst powered by Ollama.
 
 Designed with **rose-pink light** and **obsidian-plum dark** themes, IFX gives operators transparent, verifiable host visibility without cloud lock-in, kernel rootkits, or hidden telemetry.
 
@@ -99,42 +99,38 @@ flowchart LR
 ## 🚀 Quick Start
 
 ### Prerequisites
-- **Windows 10 (19041+) or Windows 11 (x64)**
+- **Windows 10 (19041+) / Windows 11 (x64)** or **Linux (`x64` / `arm64`, including WSL2)**
 - **.NET 10 SDK** (`dotnet --version`)
 - **Node.js 20+ & npm** (for frontend development/builds)
-- *(Recommended)* Run the backend terminal as **Administrator** for WMI process traces, `SeDebugPrivilege` memory scanning, Windows Firewall rules, and SCM service cleanup.
+- *(Recommended)* On Windows, run as **Administrator** for WMI process traces, `SeDebugPrivilege`, and Firewall control. On Linux, run with `sudo` or via [deploy/sysguard.service](deploy/sysguard.service) (`CAP_SYS_PTRACE`, `CAP_NET_ADMIN`, `CAP_DAC_READ_SEARCH`, `CAP_KILL`).
 - *(Optional — Local AI)* Install [Ollama](https://ollama.com/) and pull the default model:
-  ```powershell
+  ```bash
   ollama pull qwen3:8b
   ```
 
 ### Development Mode (Hot-Reload UI + Live API)
 Launch both the backend (`http://127.0.0.1:5050`) and Vite frontend (`http://localhost:5173`):
 ```powershell
+# Windows
 .\start-all.ps1
 ```
-Or start each manually in separate terminals:
-```powershell
-# Terminal 1 (Backend — Run as Administrator for full Win32 privileges)
-cd backend
-dotnet run -c Release
-
-# Terminal 2 (Frontend)
-cd frontend
-npm install
-npm run dev
+```bash
+# Linux
+./start-all.sh
 ```
 
 ### Production Self-Hosted Mode (Single Port, No Node.js Required at Runtime)
 Build the frontend into the published backend's `wwwroot` and launch directly on `http://127.0.0.1:5050`:
 ```powershell
-cd frontend
-npm install
-npm run build
-cd ..
+# Windows
+cd frontend; npm install; npm run build; cd ..
 dotnet publish backend\SysGuard.Backend.csproj -c Release -o backend\publish
 Copy-Item -Recurse -Force frontend\dist\* backend\publish\wwwroot\
 .\Run-SysGuard.ps1
+```
+```bash
+# Linux (auto-detects linux-x64 / linux-arm64)
+./run-sysguard.sh --build
 ```
 Then open **`http://127.0.0.1:5050`** in your browser.
 
@@ -176,13 +172,15 @@ monitor/
 │   │   ├── Ai/                  # OllamaInferenceProvider, AiSecurityAnalystService, AiTelemetrySanitizer, AiResponseValidator
 │   │   ├── Background/          # ProcessMonitor, NetworkMonitor, SpywareDetector, PersistenceMonitor, RansomwareCanary, PeripheralSecurity, StealerProtection
 │   │   ├── Forensics/           # EvidenceEncryptionService, VaultStorageManager, ScreenCapture, WebcamCapture, AudioRecording, DiscordAlertDispatcher
-│   │   ├── Native/              # Win32SignatureApi, Win32ProcessApi, Win32MemoryScannerApi, Win32NetworkApi, Win32PersistenceApi, Win32PeripheralApi, Win32HookApi, Win32RestartManagerApi, Win32FirewallApi, Win32SecurityApi, Win32DaclApi, LolBinInspector
+│   │   ├── Native/              # Cross-platform PlatformPaths, Win32* engines, LolBinInspector & Linux/* (/proc, nftables, ELF/dpkg, systemd, evdev)
 │   │   ├── Network/             # GeoIpService (bounded positive & negative TTL caches)
-│   │   ├── Security/            # LocalApiSecurityManager (session tokens & single-use WS tickets)
+│   │   ├── Security/            # LocalApiSecurityManager (session tokens, loopback UID/SID peer auth & single-use WS tickets)
 │   │   └── WebSockets/          # TelemetryWebSocketHub (/ws/telemetry)
 │   ├── Program.cs               # Loopback Kestrel host, auth middleware, WAL SQLite, static UI serving
-│   ├── app.manifest             # UAC requestedExecutionLevel: asInvoker
-│   └── SysGuard.Backend.csproj  # net10.0-windows (x64)
+│   ├── app.manifest             # Windows UAC requestedExecutionLevel: asInvoker
+│   └── SysGuard.Backend.csproj  # net10.0 (cross-platform Windows + Linux x64/arm64)
+├── deploy/
+│   └── sysguard.service         # Hardened Linux systemd unit with least-privilege capabilities
 ├── frontend/                    # React 19 + TypeScript + Vite + Tailwind CSS
 │   ├── public/                  # ifx-logo.svg, favicon.svg
 │   └── src/
@@ -191,11 +189,12 @@ monitor/
 │       ├── hooks/               # useTelemetryWs (single-use ticket auth & reconnect)
 │       ├── services/            # api.ts (Axios client with token bootstrap & 401 retry)
 │       └── types/               # TypeScript DTO contracts
-├── tests/SysGuard.Tests/        # xUnit automated unit, integration, security & benchmark tests
+├── tests/SysGuard.Tests/        # xUnit automated unit, integration, security, Linux platform & benchmark tests
 ├── docs/                        # Phase 1–4 security remediation, privacy, reliability & AI architecture reports
 ├── scripts/                     # Benchmark-Qwen3-Ollama.ps1
-├── start-all.ps1                # Development launcher (backend :5050 + Vite :5173)
-├── Run-SysGuard.ps1             # Production self-hosted PowerShell launcher
+├── start-all.ps1 / start-all.sh # Development launchers (backend :5050 + Vite :5173)
+├── Run-SysGuard.ps1             # Windows production self-hosted launcher
+├── run-sysguard.sh              # Linux production self-hosted builder & launcher
 └── Start-SysGuard-Expo.bat      # Production self-hosted Windows batch launcher
 ```
 

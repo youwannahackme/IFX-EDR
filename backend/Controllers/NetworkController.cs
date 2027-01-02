@@ -114,7 +114,10 @@ public class NetworkController : ControllerBase
         _db.FirewallRules.Add(record);
         await _db.SaveChangesAsync();
 
-        return Ok(new { success = true, rule = record, message = $"Target '{req.TargetValue}' blocked via Windows Advanced Firewall." });
+        string firewallLabel = OperatingSystem.IsLinux()
+            ? "Linux Host Firewall (nftables/iptables)"
+            : "Windows Advanced Firewall";
+        return Ok(new { success = true, rule = record, message = $"Target '{req.TargetValue}' blocked via {firewallLabel}." });
     }
 
     [HttpGet("rules")]

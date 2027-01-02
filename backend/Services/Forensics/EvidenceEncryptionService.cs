@@ -1,9 +1,12 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using SysGuard.Backend.Controllers;
 using SysGuard.Backend.Services.Native;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Forensics;
 
@@ -28,8 +31,7 @@ public static class EvidenceEncryptionService
 
     private static byte[] InitializeMediaMasterKey()
     {
-        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        string secDir = Path.Combine(programData, "SysGuard", "Security");
+        string secDir = PlatformPaths.GetSecurityDirectory();
         Win32SecurityApi.SecureVaultDirectory(secDir);
         string keyPath = Path.Combine(secDir, "vault_media.key");
 
@@ -39,12 +41,21 @@ public static class EvidenceEncryptionService
 
         if (File.Exists(keyPath))
         {
-            ApplyStrictKeyFileDacl(keyPath);
+            if (OperatingSystem.IsWindows())
+            {
+                ApplyStrictKeyFileDacl(keyPath);
+            }
+            else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                LinuxSecurityApi.SecureSensitiveFile(keyPath);
+            }
         }
 
         return key;
     }
 
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ApplyStrictKeyFileDacl(string filePath)
     {
         try

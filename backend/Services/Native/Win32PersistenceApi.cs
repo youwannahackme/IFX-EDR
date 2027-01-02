@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Management;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -94,20 +97,14 @@ public static class Win32PersistenceApi
 
             var items = new List<PersistenceItem>();
 
-            // 1. Registry Run & Winlogon Keys
-            items.AddRange(GetRegistryEntries());
-
-            // 2. Startup Folders
-            items.AddRange(GetStartupFolderEntries());
-
-            // 3. Scheduled Tasks
-            items.AddRange(GetScheduledTaskEntries(includeAllWindowsTasks));
-
-            // 4. WMI Event Consumers (CommandLineEventConsumer + ActiveScriptEventConsumer)
-            items.AddRange(GetWmiConsumers());
-
-            // 5. DLL Hooks, Extensions & ServiceDLL / Drivers
-            items.AddRange(GetDllAndServicePersistenceEntries(includeAllWindowsTasks));
+            if (OperatingSystem.IsLinux())
+            {
+                items.AddRange(LinuxPersistenceApi.GetAllPersistenceItems(includeAllWindowsTasks));
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                items.AddRange(GetAllWindowsPersistenceItems(includeAllWindowsTasks));
+            }
 
             DateTime completedUtc = DateTime.UtcNow;
             lock (_cacheLock)
@@ -129,6 +126,20 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<PersistenceItem> GetAllWindowsPersistenceItems(bool includeAllWindowsTasks)
+    {
+        var items = new List<PersistenceItem>();
+        items.AddRange(GetRegistryEntries());
+        items.AddRange(GetStartupFolderEntries());
+        items.AddRange(GetScheduledTaskEntries(includeAllWindowsTasks));
+        items.AddRange(GetWmiConsumers());
+        items.AddRange(GetDllAndServicePersistenceEntries(includeAllWindowsTasks));
+        return items;
+    }
+
+    [SupportedOSPlatform("windows")]
     private static List<PersistenceItem> GetRegistryEntries()
     {
         var list = new List<PersistenceItem>();
@@ -201,6 +212,7 @@ public static class Win32PersistenceApi
         return list;
     }
 
+    [SupportedOSPlatform("windows")]
     private static List<PersistenceItem> GetStartupFolderEntries()
     {
         var list = new List<PersistenceItem>();
@@ -248,6 +260,7 @@ public static class Win32PersistenceApi
         return list;
     }
 
+    [SupportedOSPlatform("windows")]
     private static List<PersistenceItem> GetScheduledTaskEntries(bool includeAllWindowsTasks)
     {
         // Primary fast path: Native Windows Task Scheduler COM API (Schedule.Service)
@@ -370,6 +383,7 @@ public static class Win32PersistenceApi
         return list;
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool TryEnumerateScheduledTasksViaCom(bool includeAllWindowsTasks, out List<PersistenceItem> list)
     {
         list = new List<PersistenceItem>();
@@ -404,6 +418,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static void EnumerateComTaskFolder(dynamic folder, bool includeAllWindowsTasks, List<PersistenceItem> list)
     {
         try
@@ -528,6 +543,7 @@ public static class Win32PersistenceApi
         catch { }
     }
 
+    [SupportedOSPlatform("windows")]
     private static string ResolveComClsidPath(string clsid)
     {
         foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
@@ -555,6 +571,7 @@ public static class Win32PersistenceApi
         return Convert.ToHexString(bytes)[..12].ToLowerInvariant();
     }
 
+    [SupportedOSPlatform("windows")]
     private static List<PersistenceItem> GetWmiConsumers()
     {
         var list = new List<PersistenceItem>();
@@ -813,6 +830,7 @@ public static class Win32PersistenceApi
         return p;
     }
 
+    [SupportedOSPlatform("windows")]
     private static List<PersistenceItem> GetDllAndServicePersistenceEntries(bool includeAllWindows)
     {
         var list = new List<PersistenceItem>();
@@ -1124,17 +1142,22 @@ public static class Win32PersistenceApi
         "coremessagingregistrar", "staterepository", "appinfo", "vss", "spooler"
     };
 
-    private static readonly Dictionary<string, (RegistryKey Root, string SubKey)> AllowedRegistryDeleteLocations = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run"),
-        [@"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
-        [@"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"),
-        [@"HKLM\Software\Microsoft\Windows\CurrentVersion\Run"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Run"),
-        [@"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
-        [@"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"),
-        [@"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"] = (Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"),
-        [@"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce")
-    };
+    [SupportedOSPlatform("windows")]
+    private static Dictionary<string, (RegistryKey Root, string SubKey)>? _allowedRegistryDeleteLocations;
+
+    [SupportedOSPlatform("windows")]
+    private static Dictionary<string, (RegistryKey Root, string SubKey)> GetAllowedRegistryDeleteLocations() =>
+        _allowedRegistryDeleteLocations ??= new Dictionary<string, (RegistryKey Root, string SubKey)>(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run"),
+            [@"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+            [@"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"] = (Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"),
+            [@"HKLM\Software\Microsoft\Windows\CurrentVersion\Run"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Run"),
+            [@"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\RunOnce"),
+            [@"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"] = (Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"),
+            [@"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"] = (Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"),
+            [@"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce"] = (Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce")
+        };
 
     private static readonly char[] DangerousInputChars = ['"', '\'', ';', '&', '|', '<', '>', '`', '$', '%', '*', '?', '\r', '\n', '\0'];
 
@@ -1155,6 +1178,7 @@ public static class Win32PersistenceApi
         return ProtectedPersistenceEntries.Contains(normalized);
     }
 
+    [SupportedOSPlatform("windows")]
     public static bool ValidateRegistryDeleteTarget(
         string? location,
         string? valueName,
@@ -1187,7 +1211,7 @@ public static class Win32PersistenceApi
             return false;
         }
 
-        if (!AllowedRegistryDeleteLocations.TryGetValue(trimmedLoc, out var target))
+        if (!GetAllowedRegistryDeleteLocations().TryGetValue(trimmedLoc, out var target))
         {
             error = $"Refused: Registry location '{trimmedLoc}' is not in the explicit persistence deletion allowlist.";
             return false;
@@ -1198,6 +1222,7 @@ public static class Win32PersistenceApi
         return true;
     }
 
+    [SupportedOSPlatform("windows")]
     public static bool ValidateDllExtensionDeleteTarget(
         DeletePersistenceRequest req,
         out RegistryKey? root,
@@ -1475,8 +1500,7 @@ public static class Win32PersistenceApi
         backupPath = string.Empty;
         try
         {
-            string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            string backupDir = Path.Combine(programData, "SysGuard", "Backups", "Persistence");
+            string backupDir = Path.Combine(PlatformPaths.GetAppDataDirectory(), "Backups", "Persistence");
             if (!Directory.Exists(backupDir))
             {
                 Directory.CreateDirectory(backupDir);
@@ -1506,6 +1530,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public static bool ValidateServiceDeleteTarget(
         DeletePersistenceRequest req,
         out string serviceName,
@@ -1606,6 +1631,7 @@ public static class Win32PersistenceApi
         return true;
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool DeleteWindowsService(string serviceName, out string error)
     {
         error = string.Empty;
@@ -1700,6 +1726,32 @@ public static class Win32PersistenceApi
         error = string.Empty;
         InvalidateCache();
 
+        if (OperatingSystem.IsLinux())
+        {
+            if (LinuxPersistenceApi.IsProtectedLinuxEntry(req.Name))
+            {
+                error = $"Refused: '{req.Name}' is a protected core Linux service/persistence entry and is safety-locked.";
+                return false;
+            }
+            CreatePersistenceBackup(req, out _);
+            return LinuxPersistenceApi.DeletePersistenceEntry(req, out error);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Persistence remediation is supported on Windows and Linux.";
+            return false;
+        }
+
+        return DeleteWindowsPersistenceEntry(req, out error);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool DeleteWindowsPersistenceEntry(DeletePersistenceRequest req, out string error)
+    {
+        error = string.Empty;
+
         // Safety verification: Never delete essential Windows core services or logon entries
         if (IsProtectedPersistenceEntry(req.Name))
         {
@@ -1767,6 +1819,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool ClearRegistryValue(RegistryKey root, string subKey, string valueName, out string error)
     {
         error = string.Empty;
@@ -1788,6 +1841,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool DeleteValidatedRegistryValue(RegistryKey root, string subKey, string valueName, out string error)
     {
         error = string.Empty;
@@ -1881,6 +1935,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool DeleteWmiConsumer(string consumerName, out string error)
     {
         error = string.Empty;
@@ -1915,6 +1970,7 @@ public static class Win32PersistenceApi
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static (string TargetPath, string Arguments) ResolveShortcutDetails(string shortcutPath)
     {
         object? shellObj = null;

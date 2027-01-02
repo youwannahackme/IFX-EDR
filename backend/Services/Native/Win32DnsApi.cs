@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -63,6 +64,16 @@ public static class Win32DnsApi
     /// </summary>
     public static List<DnsQueryItem> GetActiveDnsCache()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxNetworkApi.GetActiveDnsCache();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return new List<DnsQueryItem>();
+        }
+
         IntPtr pHead = IntPtr.Zero;
         try
         {

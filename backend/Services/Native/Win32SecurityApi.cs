@@ -1,6 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -48,11 +51,27 @@ public static class Win32SecurityApi
     private static extern bool CloseHandle(IntPtr hObject);
 
     /// <summary>
-    /// Acquires SeDebugPrivilege so SysGuard can inspect processes, memory, and tokens
-    /// without Access Denied errors. Checks Marshal.GetLastWin32Error() == ERROR_SUCCESS
-    /// to detect ERROR_NOT_ALL_ASSIGNED (1300) when running un-elevated.
+    /// Acquires SeDebugPrivilege on Windows (or reports Linux root/capability context on Linux)
+    /// so SysGuard can inspect processes, memory, and tokens.
     /// </summary>
     public static bool EnableSeDebugPrivilege()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxSecurityApi.EnableDebugPrivileges();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        return EnableSeDebugPrivilegeWindows();
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool EnableSeDebugPrivilegeWindows()
     {
         try
         {
@@ -101,14 +120,30 @@ public static class Win32SecurityApi
     }
 
     /// <summary>
-    /// Enforces strict NTFS DACLs on a sensitive directory by DISABLING inheritance,
-    /// stripping inherited BUILTIN\Users / Everyone / Authenticated Users ACEs, and granting
-    /// FullControl exclusively to NT AUTHORITY\SYSTEM, BUILTIN\Administrators, and the active user SID.
+    /// Enforces strict NTFS DACLs on Windows (inheritance disabled; SYSTEM, Administrators, current user)
+    /// or strict POSIX 0700 owner-only permissions on Linux/Unix.
     /// </summary>
     public static bool SecureVaultDirectory(string directoryPath)
     {
         if (string.IsNullOrWhiteSpace(directoryPath)) return false;
 
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            return LinuxSecurityApi.SecureVaultDirectory(directoryPath);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            try { Directory.CreateDirectory(directoryPath); return true; } catch { return false; }
+        }
+
+        return SecureVaultDirectoryWindows(directoryPath);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool SecureVaultDirectoryWindows(string directoryPath)
+    {
         try
         {
             if (!Directory.Exists(directoryPath))
@@ -162,10 +197,27 @@ public static class Win32SecurityApi
     }
 
     /// <summary>
-    /// Verifies that a directory has inheritance disabled and grants access exclusively to
-    /// SYSTEM, Administrators, and the authorized current user SID (zero BUILTIN\Users / Everyone / Authenticated Users).
+    /// Verifies that a directory has isolated owner-only permissions on Windows (NTFS ACL) or Linux (POSIX 0700).
     /// </summary>
     public static bool VerifyDirectoryIsolation(string directoryPath, out string details)
+    {
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            return LinuxSecurityApi.VerifyDirectoryIsolation(directoryPath, out details);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            details = "Unsupported OS for ACL verification.";
+            return false;
+        }
+
+        return VerifyDirectoryIsolationWindows(directoryPath, out details);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool VerifyDirectoryIsolationWindows(string directoryPath, out string details)
     {
         details = string.Empty;
         if (string.IsNullOrWhiteSpace(directoryPath) || !Directory.Exists(directoryPath))
@@ -250,7 +302,10 @@ public static class Win32SecurityApi
             GC.Collect(2, GCCollectionMode.Aggressive, true, true);
             GC.WaitForPendingFinalizers();
             GC.Collect(2, GCCollectionMode.Aggressive, true, true);
-            EmptyWorkingSet(GetCurrentProcess());
+            if (OperatingSystem.IsWindows())
+            {
+                EmptyWorkingSet(GetCurrentProcess());
+            }
         }
         catch { }
     }

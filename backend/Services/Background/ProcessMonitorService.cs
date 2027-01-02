@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Management;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Microsoft.EntityFrameworkCore;
 using SysGuard.Backend.Data;
 using SysGuard.Backend.Data.Entities;
@@ -27,8 +29,8 @@ public class ProcessMonitorService : BackgroundService
     private readonly VaultStorageManager _vaultStorage;
     private readonly DiscordAlertDispatcher _discordDispatcher;
     private readonly TelemetryWebSocketHub _wsHub;
-    private ManagementEventWatcher? _startWatcher;
-    private ManagementEventWatcher? _stopWatcher;
+    private IDisposable? _startWatcher;
+    private IDisposable? _stopWatcher;
 
     public ProcessMonitorService(
         IServiceScopeFactory scopeFactory,
@@ -50,7 +52,9 @@ public class ProcessMonitorService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        Console.WriteLine("[ProcessMonitor] Initializing Win32 process creation event watchers...");
+        Console.WriteLine(OperatingSystem.IsLinux()
+            ? "[ProcessMonitor] Initializing Linux /proc process telemetry monitor..."
+            : "[ProcessMonitor] Initializing Win32 process creation event watchers...");
 
         try
         {
@@ -70,71 +74,30 @@ public class ProcessMonitorService : BackgroundService
         }
         catch { }
 
-        bool usePollingFallback = false;
-        var seenPids = new HashSet<int>();
+        bool usePollingFallback = true;
+        var seenPids = new Dictionary<int, string>();
 
-        try
+        if (OperatingSystem.IsWindows())
         {
-            // Monitor process start events via WMI
-            var startQuery = new WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace");
-            _startWatcher = new ManagementEventWatcher(startQuery);
-            _startWatcher.EventArrived += (s, e) =>
-            {
-                try
-                {
-                    string processName = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "Unknown";
-                    int pid = Convert.ToInt32(e.NewEvent.Properties["ProcessID"]?.Value ?? 0);
-                    int parentPid = Convert.ToInt32(e.NewEvent.Properties["ParentProcessID"]?.Value ?? 0);
-
-                    // Grab command line synchronously while the process handle is still fresh
-                    string commandLine = Win32ProcessApi.GetProcessCommandLine(pid);
-
-                    _ = HandleProcessStartAsync(processName, pid, parentPid, commandLine);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[ProcessMonitor] Event error: {ex.Message}");
-                }
-            };
-            _startWatcher.Start();
-
-            // Monitor process stop events via WMI
-            var stopQuery = new WqlEventQuery("SELECT * FROM Win32_ProcessStopTrace");
-            _stopWatcher = new ManagementEventWatcher(stopQuery);
-            _stopWatcher.EventArrived += (s, e) =>
-            {
-                try
-                {
-                    string processName = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "Unknown";
-                    int pid = Convert.ToInt32(e.NewEvent.Properties["ProcessID"]?.Value ?? 0);
-
-                    _ = _wsHub.BroadcastAsync(new TelemetryMessage
-                    {
-                        Type = "PROCESS_EXIT",
-                        Timestamp = DateTime.UtcNow,
-                        Payload = new { processName, pid }
-                    });
-                }
-                catch { }
-            };
-            _stopWatcher.Start();
-
-            Console.WriteLine("[ProcessMonitor] Real-time WMI Process watchers active.");
+            usePollingFallback = !TryStartWindowsWmiWatchers();
         }
-        catch (Exception ex)
+
+        if (usePollingFallback)
         {
-            usePollingFallback = true;
-            Console.WriteLine($"[ProcessMonitor] WMI Hook warning: {ex.Message}. Running high-frequency polling fallback (350ms).");
+            if (OperatingSystem.IsLinux())
+            {
+                Console.WriteLine("[ProcessMonitor] Linux /proc high-frequency polling monitor active (350ms).");
+            }
 
             foreach (var p in Process.GetProcesses())
             {
-                try { seenPids.Add(p.Id); }
+                try { seenPids[p.Id] = p.ProcessName; }
                 catch { }
                 finally { p.Dispose(); }
             }
         }
 
-        // Keep service alive and perform active polling sweep when running un-elevated
+        // Keep service alive and perform active polling sweep when running un-elevated or on Linux
         while (!stoppingToken.IsCancellationRequested)
         {
             if (usePollingFallback)
@@ -150,18 +113,30 @@ public class ProcessMonitorService : BackgroundService
                         try
                         {
                             int id = p.Id;
+                            string name = p.ProcessName;
                             currentIds.Add(id);
-                            if (!seenPids.Contains(id))
+                            if (!seenPids.ContainsKey(id))
                             {
-                                seenPids.Add(id);
-                                newOnes.Add((id, p.ProcessName));
+                                seenPids[id] = name;
+                                newOnes.Add((id, name));
                             }
                         }
                         catch { }
                         finally { p.Dispose(); }
                     }
 
-                    seenPids.RemoveWhere(id => !currentIds.Contains(id));
+                    // Broadcast PROCESS_EXIT for departed processes
+                    var exited = seenPids.Where(kv => !currentIds.Contains(kv.Key)).ToList();
+                    foreach (var exProc in exited)
+                    {
+                        seenPids.Remove(exProc.Key);
+                        _ = _wsHub.BroadcastAsync(new TelemetryMessage
+                        {
+                            Type = "PROCESS_EXIT",
+                            Timestamp = DateTime.UtcNow,
+                            Payload = new { processName = exProc.Value, pid = exProc.Key }
+                        });
+                    }
 
                     if (newOnes.Count > 0)
                     {
@@ -184,15 +159,91 @@ public class ProcessMonitorService : BackgroundService
             }
         }
 
-        _startWatcher?.Stop();
-        _startWatcher?.Dispose();
-        _stopWatcher?.Stop();
-        _stopWatcher?.Dispose();
+        if (OperatingSystem.IsWindows())
+        {
+            StopWindowsWmiWatchers();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TryStartWindowsWmiWatchers()
+    {
+        try
+        {
+            // Monitor process start events via WMI
+            var startQuery = new WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace");
+            var startWatcher = new ManagementEventWatcher(startQuery);
+            startWatcher.EventArrived += (s, e) =>
+            {
+                try
+                {
+                    string processName = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "Unknown";
+                    int pid = Convert.ToInt32(e.NewEvent.Properties["ProcessID"]?.Value ?? 0);
+                    int parentPid = Convert.ToInt32(e.NewEvent.Properties["ParentProcessID"]?.Value ?? 0);
+
+                    // Grab command line synchronously while the process handle is still fresh
+                    string commandLine = Win32ProcessApi.GetProcessCommandLine(pid);
+
+                    _ = HandleProcessStartAsync(processName, pid, parentPid, commandLine);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[ProcessMonitor] Event error: {ex.Message}");
+                }
+            };
+            startWatcher.Start();
+            _startWatcher = startWatcher;
+
+            // Monitor process stop events via WMI
+            var stopQuery = new WqlEventQuery("SELECT * FROM Win32_ProcessStopTrace");
+            var stopWatcher = new ManagementEventWatcher(stopQuery);
+            stopWatcher.EventArrived += (s, e) =>
+            {
+                try
+                {
+                    string processName = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "Unknown";
+                    int pid = Convert.ToInt32(e.NewEvent.Properties["ProcessID"]?.Value ?? 0);
+
+                    _ = _wsHub.BroadcastAsync(new TelemetryMessage
+                    {
+                        Type = "PROCESS_EXIT",
+                        Timestamp = DateTime.UtcNow,
+                        Payload = new { processName, pid }
+                    });
+                }
+                catch { }
+            };
+            stopWatcher.Start();
+            _stopWatcher = stopWatcher;
+
+            Console.WriteLine("[ProcessMonitor] Real-time WMI Process watchers active.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[ProcessMonitor] WMI Hook warning: {ex.Message}. Running high-frequency polling fallback (350ms).");
+            return false;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void StopWindowsWmiWatchers()
+    {
+        try
+        {
+            (_startWatcher as ManagementEventWatcher)?.Stop();
+            _startWatcher?.Dispose();
+            (_stopWatcher as ManagementEventWatcher)?.Stop();
+            _stopWatcher?.Dispose();
+        }
+        catch { }
     }
 
     public async Task HandleProcessStartAsync(string processName, int pid, int parentPid, string commandLine = "")
     {
-        if (pid <= 4 || pid == Environment.ProcessId) return;
+        if (PlatformPaths.IsSystemOrKernelPid(pid) || pid == Environment.ProcessId) return;
 
         // If command line wasn't retrieved on arrival, try once more before querying path
         if (string.IsNullOrWhiteSpace(commandLine))
@@ -311,13 +362,16 @@ public class ProcessMonitorService : BackgroundService
         bool isDangerousParent = lowerParent.Contains("winword") || lowerParent.Contains("excel") || 
                                  lowerParent.Contains("powerpnt") || lowerParent.Contains("outlook") || 
                                  lowerParent.Contains("acrord32") || lowerParent.Contains("chrome") || 
-                                 lowerParent.Contains("msedge") || lowerParent.Contains("brave");
+                                 lowerParent.Contains("msedge") || lowerParent.Contains("brave") ||
+                                 lowerParent.Contains("soffice") || lowerParent.Contains("libreoffice") ||
+                                 lowerParent.Contains("firefox") || lowerParent.Contains("chromium");
 
         bool isAbusedChild = lowerProc.Contains("powershell") || lowerProc.Contains("cmd") || 
                              lowerProc.Contains("wscript") || lowerProc.Contains("cscript") || 
                              lowerProc.Contains("mshta") || lowerProc.Contains("certutil") || 
                              lowerProc.Contains("bitsadmin") || lowerProc.Contains("vssadmin") ||
-                             lowerProc.Contains("rundll32") || lowerProc.Contains("regsvr32");
+                             lowerProc.Contains("rundll32") || lowerProc.Contains("regsvr32") ||
+                             (OperatingSystem.IsLinux() && (lowerProc is "sh" or "bash" or "dash" or "nc" or "ncat" or "socat"));
 
         if (isDangerousParent && isAbusedChild)
         {
@@ -397,7 +451,7 @@ public class ProcessMonitorService : BackgroundService
             }
         }
 
-        // Ignore standard Microsoft system/PPL services (even when executable path is restricted in user mode)
+        // Ignore standard OS system/PPL daemons (Windows and Linux)
         string cleanProcName = Path.GetFileNameWithoutExtension(lowerProc);
         string lowerPath = exePath.ToLowerInvariant();
         if (cleanProcName is "svchost" or "sihost" or "taskhostw" or "csrss" or "lsass" or "services" or
@@ -407,7 +461,8 @@ public class ProcessMonitorService : BackgroundService
             lowerPath.Contains(@"c:\windows\system32\svchost.exe") ||
             lowerPath.Contains(@"c:\windows\system32\sihost.exe") ||
             lowerPath.Contains(@"c:\windows\system32\taskhostw.exe") ||
-            elevationType == "Protected (PPL)")
+            elevationType is "Protected (PPL)" or "Protected (Restricted)" ||
+            (OperatingSystem.IsLinux() && Win32TrustedBaseline.IsCriticalLinuxProcess(cleanProcName, exePath)))
         {
             return;
         }

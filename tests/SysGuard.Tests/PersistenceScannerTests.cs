@@ -75,6 +75,8 @@ public class PersistenceScannerTests
     [Fact]
     public void ValidateServiceDeleteTarget_AllowsOrphanedOrThirdPartyService_AndBlocksCoreAndInjection()
     {
+        if (!OperatingSystem.IsWindows()) return;
+
         // Orphaned / 3rd-party service is allowed cleanly
         var orphanedReq = new Win32PersistenceApi.DeletePersistenceRequest(
             "DllExtension",

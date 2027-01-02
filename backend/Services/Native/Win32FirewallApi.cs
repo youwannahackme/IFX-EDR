@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -99,7 +100,7 @@ public static partial class Win32FirewallApi
             return false;
         }
 
-        if (!canonicalPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (OperatingSystem.IsWindows() && !canonicalPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             error = "Firewall program rules only permit .exe executable targets.";
             return false;
@@ -147,6 +148,23 @@ public static partial class Win32FirewallApi
 
         if (!TryValidateRuleName(ruleName, out error))
         {
+            ruleName = string.Empty;
+            return false;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            if (LinuxFirewallApi.BlockRemoteIp(parsedIp, ruleName, out error))
+            {
+                return true;
+            }
+            ruleName = string.Empty;
+            return false;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Host firewall management is supported on Windows and Linux.";
             ruleName = string.Empty;
             return false;
         }
@@ -202,6 +220,17 @@ public static partial class Win32FirewallApi
             return false;
         }
 
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxFirewallApi.BlockExecutable(canonicalPath, out ruleName, out error);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Host firewall management is supported on Windows and Linux.";
+            return false;
+        }
+
         string rawFileName = Path.GetFileNameWithoutExtension(canonicalPath);
         string safeFileName = UnsafeRuleSegmentRegex().Replace(rawFileName, "_");
         if (string.IsNullOrWhiteSpace(safeFileName)) safeFileName = "app";
@@ -247,6 +276,17 @@ public static partial class Win32FirewallApi
 
         if (!TryValidateRuleName(ruleName, out error))
         {
+            return false;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxFirewallApi.RemoveRule(ruleName, out error);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "Host firewall management is supported on Windows and Linux.";
             return false;
         }
 

@@ -7,7 +7,7 @@ public class VaultStorageManager
     private readonly string _baseVaultPath;
 
     public VaultStorageManager()
-        : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SysGuard", "Vault"))
+        : this(PlatformPaths.GetVaultDirectory())
     {
     }
 

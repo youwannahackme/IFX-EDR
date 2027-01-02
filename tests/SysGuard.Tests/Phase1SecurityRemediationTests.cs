@@ -197,6 +197,7 @@ public class Phase1SecurityRemediationTests
     [InlineData(@"HKCU\Control Panel\Desktop", "Wallpaper")]
     public void Persistence_ValidateRegistryDeleteTarget_BlocksNonAllowlistedKeys(string location, string valueName)
     {
+        if (!OperatingSystem.IsWindows()) return;
         bool ok = Win32PersistenceApi.ValidateRegistryDeleteTarget(location, valueName, out var root, out _, out string err);
 
         Assert.False(ok);
@@ -207,6 +208,7 @@ public class Phase1SecurityRemediationTests
     [Fact]
     public void Persistence_ValidateRegistryDeleteTarget_AllowsExplicitRunKeyOnly()
     {
+        if (!OperatingSystem.IsWindows()) return;
         bool ok = Win32PersistenceApi.ValidateRegistryDeleteTarget(
             @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
             "SuspiciousUpdater",
@@ -225,6 +227,7 @@ public class Phase1SecurityRemediationTests
     [InlineData(@"HKLM\SYSTEM\CurrentControlSet\Services\EventLog", "Service: EventLog")]
     public void Persistence_ValidateDllExtensionDeleteTarget_BlocksArbitraryOrSafetyLockedKeys(string location, string name)
     {
+        if (!OperatingSystem.IsWindows()) return;
         var req = new Win32PersistenceApi.DeletePersistenceRequest("DllExtension", location, name, "");
         bool ok = Win32PersistenceApi.ValidateDllExtensionDeleteTarget(req, out _, out _, out _, out _, out string err);
 
@@ -408,17 +411,26 @@ public class Phase1SecurityRemediationTests
         Directory.CreateDirectory(tempVault);
         try
         {
-            // Explicitly add BUILTIN\Users first to simulate C:\ProgramData permissive inheritance
-            var dirInfo = new DirectoryInfo(tempVault);
-            var permissive = dirInfo.GetAccessControl();
-            var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-            permissive.AddAccessRule(new FileSystemAccessRule(
-                usersSid,
-                FileSystemRights.ReadAndExecute,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            dirInfo.SetAccessControl(permissive);
+            if (OperatingSystem.IsWindows())
+            {
+                // Explicitly add BUILTIN\Users first to simulate C:\ProgramData permissive inheritance
+                var dirInfo = new DirectoryInfo(tempVault);
+                var permissive = dirInfo.GetAccessControl();
+                var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                permissive.AddAccessRule(new FileSystemAccessRule(
+                    usersSid,
+                    FileSystemRights.ReadAndExecute,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                dirInfo.SetAccessControl(permissive);
+            }
+            else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            {
+                File.SetUnixFileMode(tempVault,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            }
 
             // Apply hardening via VaultStorageManager (and SecureVaultDirectory)
             var manager = new VaultStorageManager(tempVault);

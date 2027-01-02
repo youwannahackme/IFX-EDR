@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -83,11 +84,12 @@ public static class Win32MemoryScannerApi
         "dotnet", "vbcscompiler", "msbuild", "devenv", "code", "node", "chrome", "brave",
         "msedge", "msedgewebview2", "firefox", "opera", "vivaldi", "antigravity", "antigravity ide",
         "cursor", "windsurf", "java", "javaw", "discord", "slack", "spotify", "teams", "ms-teams",
-        "steam", "steamwebhelper", "epicgameslauncher", "python", "pythonw", "powershell", "pwsh",
+        "steam", "steamwebhelper", "epicgameslauncher", "python", "python3", "pythonw", "powershell", "pwsh",
         "electron", "rider64", "idea64", "pycharm64", "goland64", "clion64", "webstorm64",
         "obsidian", "notion", "postman", "figma", "whatsapp", "telegram", "zoom",
         "wps", "et", "wpp", "wpsoffice", "wpscloudsvr",
-        "vmmem", "vmware-vmx", "virtualboxvm",
+        "vmmem", "vmware-vmx", "virtualboxvm", "qemu-system-x86_64", "chromium", "firefox-esr",
+        "gnome-shell", "plasmashell", "kwin_wayland", "bun", "deno",
         "sysguard.backend", "explorer", "dwm", "svchost", "systemsettings", "searchhost"
     };
 
@@ -121,7 +123,10 @@ public static class Win32MemoryScannerApi
         return normalized.Contains(@"\Temp\", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains(@"\Users\Public\", StringComparison.OrdinalIgnoreCase) ||
                normalized.Contains(@"\Downloads\", StringComparison.OrdinalIgnoreCase) ||
-               normalized.Contains(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase);
+               normalized.Contains(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase) ||
+               normalized.StartsWith(@"\tmp\", StringComparison.OrdinalIgnoreCase) ||
+               normalized.StartsWith(@"\var\tmp\", StringComparison.OrdinalIgnoreCase) ||
+               normalized.StartsWith(@"\dev\shm\", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -270,7 +275,13 @@ public static class Win32MemoryScannerApi
     /// </summary>
     public static List<MemoryThreatRecord> ScanProcessMemory(int pid, string processName)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxMemoryScannerApi.ScanProcessMemory(pid, processName);
+        }
+
         var threats = new List<MemoryThreatRecord>();
+        if (!OperatingSystem.IsWindows()) return threats;
         if (pid <= 4 || pid == Environment.ProcessId) return threats;
 
         IntPtr hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid);
@@ -419,7 +430,13 @@ public static class Win32MemoryScannerApi
     /// </summary>
     public static List<MemoryThreatRecord> ScanAllProcessesMemory()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxMemoryScannerApi.ScanAllProcessesMemory();
+        }
+
         var allThreats = new List<MemoryThreatRecord>();
+        if (!OperatingSystem.IsWindows()) return allThreats;
         var processes = Process.GetProcesses();
 
         foreach (var p in processes)

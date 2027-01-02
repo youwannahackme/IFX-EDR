@@ -31,7 +31,7 @@ public class ThreatDefenseController : ControllerBase
     [HttpPost("decision")]
     public async Task<IActionResult> HandleDecision([FromBody] DecisionRequest req)
     {
-        if (req.Pid <= 4)
+        if (PlatformPaths.IsSystemOrKernelPid(req.Pid))
         {
             return BadRequest(new { success = false, message = "Invalid PID" });
         }

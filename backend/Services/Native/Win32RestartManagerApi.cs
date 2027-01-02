@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -17,7 +18,13 @@ public static class Win32RestartManagerApi
 
     public static List<LockingProcessInfo> FindAllProcessesLockingFile(string path)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxRestartManagerApi.FindAllProcessesLockingFile(path);
+        }
+
         var results = new List<LockingProcessInfo>();
+        if (!OperatingSystem.IsWindows()) return results;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return results;
 
         try
@@ -84,6 +91,11 @@ public static class Win32RestartManagerApi
     /// </summary>
     public static int FindProcessLockingFile(string path)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxRestartManagerApi.FindProcessLockingFile(path);
+        }
+
         var holders = FindAllProcessesLockingFile(path);
         var candidates = new List<int>();
 

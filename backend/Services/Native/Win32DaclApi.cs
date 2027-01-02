@@ -1,6 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -15,10 +18,28 @@ public static class Win32DaclApi
     public const int DACL_SECURITY_INFORMATION = 0x00000004;
 
     /// <summary>
-    /// Hardens the current process DACL by denying PROCESS_TERMINATE and PROCESS_SUSPEND_RESUME 
-    /// to standard callers, effectively providing user-mode anti-tamper protection.
+    /// Hardens the current process against tampering:
+    /// - Windows: denies PROCESS_TERMINATE / PROCESS_SUSPEND_RESUME / PROCESS_VM_WRITE via process DACL.
+    /// - Linux: marks process non-dumpable via prctl(PR_SET_DUMPABLE, 0) to block non-root ptrace/mem access.
     /// </summary>
     public static bool ProtectCurrentProcess()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxSecurityApi.ProtectCurrentProcess();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        return ProtectCurrentProcessWindows();
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ProtectCurrentProcessWindows()
     {
         try
         {

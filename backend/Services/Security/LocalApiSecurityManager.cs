@@ -4,12 +4,15 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using Microsoft.AspNetCore.Http;
 using SysGuard.Backend.Services.Native;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Security
 {
@@ -73,38 +76,50 @@ namespace SysGuard.Backend.Services.Security
 
             try
             {
-                string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-                string secDir = Path.Combine(programData, "SysGuard", "Security");
+                string secDir = PlatformPaths.GetSecurityDirectory();
                 Directory.CreateDirectory(secDir);
                 Win32SecurityApi.SecureVaultDirectory(secDir);
 
                 string tokenPath = Path.Combine(secDir, "session.token");
                 File.WriteAllText(tokenPath, CurrentSessionToken);
 
-                // Enforce strict Windows DACL: Only Current User and Administrators/SYSTEM can read the token
-                try
+                if (OperatingSystem.IsWindows())
                 {
-                    var fileInfo = new FileInfo(tokenPath);
-                    var fileSecurity = new FileSecurity();
-                    fileSecurity.SetAccessRuleProtection(true, false); // Strip inherited permissive permissions
-
-                    var currentUser = WindowsIdentity.GetCurrent().User;
-                    if (currentUser != null)
-                    {
-                        fileSecurity.AddAccessRule(new FileSystemAccessRule(
-                            currentUser,
-                            FileSystemRights.FullControl,
-                            AccessControlType.Allow));
-                    }
-
-                    var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                    var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                    fileSecurity.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
-                    fileSecurity.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
-
-                    fileInfo.SetAccessControl(fileSecurity);
+                    ApplyWindowsTokenFileDacl(tokenPath);
                 }
-                catch { }
+                else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                {
+                    LinuxSecurityApi.SecureSensitiveFile(tokenPath);
+                }
+            }
+            catch { }
+        }
+
+        [SupportedOSPlatform("windows")]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ApplyWindowsTokenFileDacl(string tokenPath)
+        {
+            try
+            {
+                var fileInfo = new FileInfo(tokenPath);
+                var fileSecurity = new FileSecurity();
+                fileSecurity.SetAccessRuleProtection(true, false); // Strip inherited permissive permissions
+
+                var currentUser = WindowsIdentity.GetCurrent().User;
+                if (currentUser != null)
+                {
+                    fileSecurity.AddAccessRule(new FileSystemAccessRule(
+                        currentUser,
+                        FileSystemRights.FullControl,
+                        AccessControlType.Allow));
+                }
+
+                var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                fileSecurity.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
+                fileSecurity.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+
+                fileInfo.SetAccessControl(fileSecurity);
             }
             catch { }
         }
@@ -316,6 +331,23 @@ namespace SysGuard.Backend.Services.Security
         /// Fails closed if the socket owner or SID cannot be verified.
         /// </summary>
         public static (bool Verified, string Reason) VerifyLoopbackPeerMatchesCurrentUser(HttpContext ctx)
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                return LinuxSecurityApi.VerifyLoopbackPeerMatchesCurrentUser(ctx);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                return (false, "Unsupported OS for kernel loopback peer identity verification.");
+            }
+
+            return VerifyLoopbackPeerMatchesCurrentUserWindows(ctx);
+        }
+
+        [SupportedOSPlatform("windows")]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static (bool Verified, string Reason) VerifyLoopbackPeerMatchesCurrentUserWindows(HttpContext ctx)
         {
             try
             {

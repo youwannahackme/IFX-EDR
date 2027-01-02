@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -155,7 +156,11 @@ public static partial class Win32SignatureApi
         bool StateClosedCleanly,
         string? VerifiedSignerIssuer = null);
 
-    public static void ClearCache() => _sigCache.Clear();
+    public static void ClearCache()
+    {
+        _sigCache.Clear();
+        LinuxSignatureApi.ClearCache();
+    }
 
     public static int CacheCount => _sigCache.Count;
 
@@ -170,6 +175,11 @@ public static partial class Win32SignatureApi
 
     public static SignatureInfo VerifyFile(string rawPath)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxSignatureApi.VerifyFile(rawPath);
+        }
+
         if (string.IsNullOrWhiteSpace(rawPath))
         {
             return new SignatureInfo("File_Missing", "Path Unavailable", string.Empty, false);
@@ -973,6 +983,11 @@ public static partial class Win32SignatureApi
 
     public static DetailedFileVerification VerifyFileDetailed(string rawPath, bool bypassCache = true)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxSignatureApi.VerifyFileDetailed(rawPath, bypassCache);
+        }
+
         string cleanPath = ExtractExecutablePath(rawPath);
         if (string.IsNullOrWhiteSpace(cleanPath) || !File.Exists(cleanPath))
         {

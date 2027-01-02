@@ -27,16 +27,15 @@ LocalApiSecurityManager.InitializeToken();
 // Configure Kestrel to listen exclusively on localhost (loopback only) for security
 builder.WebHost.UseUrls("http://127.0.0.1:5050");
 
-// Configure Local SQLite DB in C:\ProgramData\SysGuard
-string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-string appDataDir = Path.Combine(programData, "SysGuard");
+// Configure Local SQLite DB (Windows: C:\ProgramData\SysGuard; Linux: /var/lib/sysguard or ~/.local/share/sysguard)
+string appDataDir = PlatformPaths.GetAppDataDirectory();
 if (!Directory.Exists(appDataDir))
 {
     Directory.CreateDirectory(appDataDir);
 }
-// Unconditionally enforce isolated Windows NTFS ACLs even if directory already existed
+// Unconditionally enforce isolated host permissions (NTFS ACL on Windows, POSIX 0700 on Linux)
 Win32SecurityApi.SecureVaultDirectory(appDataDir);
-string dbPath = Path.Combine(appDataDir, "sysguard.db");
+string dbPath = PlatformPaths.GetDatabasePath();
 
 builder.Services.AddDbContext<SysGuardDbContext>(options =>
 {
@@ -258,18 +257,33 @@ if (!string.IsNullOrEmpty(distPath))
     Console.WriteLine($"🌐  Frontend Operator UI Self-Hosted From: {distPath}");
 }
 
-bool isAdmin = false;
-try
+string privilegeLabel;
+if (OperatingSystem.IsWindows())
 {
-    using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-    var principal = new System.Security.Principal.WindowsPrincipal(identity);
-    isAdmin = principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    bool isAdmin = false;
+    try
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var principal = new System.Security.Principal.WindowsPrincipal(identity);
+        isAdmin = principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+    catch { }
+    privilegeLabel = isAdmin
+        ? "ELEVATED ADMINISTRATOR (WMI, SeDebugPrivilege & Firewall Control)"
+        : "STANDARD USER (Run as Admin for full WMI/Firewall control)";
 }
-catch { }
+else if (OperatingSystem.IsLinux())
+{
+    SysGuard.Backend.Services.Native.Linux.LinuxSecurityApi.IsElevatedOrCapable(out privilegeLabel);
+}
+else
+{
+    privilegeLabel = "STANDARD USER";
+}
 
 Console.WriteLine("=================================================");
-Console.WriteLine("🛡️  IFX EDR HOST DEFENSE AGENT READY");
-Console.WriteLine($"👑  Privilege: {(isAdmin ? "ELEVATED ADMINISTRATOR (WMI, SeDebugPrivilege & Firewall Control)" : "STANDARD USER (Run as Admin for full WMI/Firewall control)")}");
+Console.WriteLine($"🛡️  IFX EDR HOST DEFENSE AGENT READY ({System.Runtime.InteropServices.RuntimeInformation.OSDescription})");
+Console.WriteLine($"👑  Privilege: {privilegeLabel}");
 Console.WriteLine("📡  API Host: http://localhost:5050");
 Console.WriteLine("🔌  WebSocket: ws://localhost:5050/ws/telemetry");
 Console.WriteLine($"💾  Database: {dbPath}");

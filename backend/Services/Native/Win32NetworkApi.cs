@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using SysGuard.Backend.Services.Native.Linux;
 using SysGuard.Backend.Services.Network;
 
 namespace SysGuard.Backend.Services.Native;
@@ -164,6 +165,17 @@ public static class Win32NetworkApi
     /// </summary>
     public static bool CloseTcpConnection(string localEndpoint, string remoteEndpoint, out string error)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxNetworkApi.CloseTcpConnection(localEndpoint, remoteEndpoint, out error);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "TCP socket termination is supported on Windows and Linux.";
+            return false;
+        }
+
         error = string.Empty;
         try
         {
@@ -239,13 +251,25 @@ public static class Win32NetworkApi
     private static readonly HashSet<string> SuspiciousNetworkShells = new(StringComparer.OrdinalIgnoreCase)
     {
         "powershell", "pwsh", "cmd", "wscript", "cscript", "mshta",
-        "certutil", "bitsadmin", "rundll32", "regsvr32", "msiexec", "wmic"
+        "certutil", "bitsadmin", "rundll32", "regsvr32", "msiexec", "wmic",
+        // Linux reverse-shell / staging utilities
+        "sh", "bash", "dash", "zsh", "ksh", "nc", "ncat", "netcat", "socat"
     };
 
     public static List<SocketConnection> GetAllActiveConnections(
         Dictionary<int, string> pidToNameMap,
         Dictionary<int, string>? pidToPathMap = null)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxNetworkApi.GetAllActiveConnections(pidToNameMap, pidToPathMap);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return new List<SocketConnection>();
+        }
+
         var connections = new List<SocketConnection>();
 
         // 1. IPv4 TCP

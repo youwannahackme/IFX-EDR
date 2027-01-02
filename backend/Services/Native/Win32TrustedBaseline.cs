@@ -15,12 +15,24 @@ public static class Win32TrustedBaseline
         "whatsapp", "telegram", "spotify", "slack", "zoom", "obsidian", "powertoys",
         "powertoys.keyboardmanagerengine", "powertoys.runner", "autohotkey", "sharex",
         "lightshot", "everything", "notion", "rider", "idea", "pycharm", "webstorm", "datagrip",
-        "node", "git", "dotnet", "python", "SearchIndexer"
+        "node", "git", "dotnet", "python", "python3", "SearchIndexer",
+        "gnome-shell", "plasmashell", "kwin_wayland", "kwin_x11", "xorg", "wayland",
+        "pipewire", "wireplumber", "pulseaudio", "chromium", "firefox-esr"
     };
 
     private static readonly HashSet<string> KernelPseudoProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
-        "system", "idle", "registry", "memory compression"
+        "system", "idle", "registry", "memory compression",
+        "kthreadd", "kworker", "ksoftirqd", "migration", "rcu_sched", "kswapd0"
+    };
+
+    private static readonly HashSet<string> InviolableLinuxSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "systemd", "init", "systemd-journald", "systemd-udevd", "systemd-logind",
+        "systemd-resolved", "systemd-timesyncd", "systemd-networkd", "dbus-daemon",
+        "dbus-broker", "polkitd", "sshd", "networkmanager", "wpa_supplicant",
+        "gdm", "gdm3", "sddm", "lightdm", "xorg", "xwayland", "agetty", "login",
+        "cron", "crond", "rsyslogd", "auditd"
     };
 
     private static readonly HashSet<string> InviolableCriticalSystemProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -97,6 +109,34 @@ public static class Win32TrustedBaseline
     /// outside System32 remains remediable. When no path is available (e.g., PPL/access denied),
     /// fails safe to protected.
     /// </summary>
+    public static bool IsAuthenticLinuxSystemPath(string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        string normalized = exePath.Trim().Replace('\\', '/');
+        return normalized.StartsWith("/usr/lib/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/lib/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/usr/bin/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/usr/sbin/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/bin/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/sbin/", StringComparison.Ordinal) ||
+               normalized.StartsWith("/usr/libexec/", StringComparison.Ordinal);
+    }
+
+    public static bool IsCriticalLinuxProcess(string processName, string? exePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        string clean = NormalizeProcessBaseName(processName);
+        if (KernelPseudoProcesses.Contains(clean)) return true;
+
+        if (InviolableLinuxSystemProcesses.Contains(clean))
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return true;
+            return IsAuthenticLinuxSystemPath(exePath);
+        }
+
+        return false;
+    }
+
     public static bool IsCriticalWindowsProcess(string processName, string? exePath = null)
     {
         if (string.IsNullOrWhiteSpace(processName)) return false;
@@ -105,6 +145,11 @@ public static class Win32TrustedBaseline
         if (KernelPseudoProcesses.Contains(clean))
         {
             return true;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return IsCriticalLinuxProcess(processName, exePath);
         }
 
         if (InviolableCriticalSystemProcesses.Contains(clean))
@@ -123,13 +168,15 @@ public static class Win32TrustedBaseline
 
     private static readonly HashSet<string> LegitimateBrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
-        "chrome", "msedge", "brave", "firefox", "devenv", "SysGuard.Backend",
+        "chrome", "chromium", "chromium-browser", "msedge", "brave", "brave-browser",
+        "firefox", "firefox-esr", "devenv", "SysGuard.Backend",
         "explorer", "SearchIndexer", "taskmgr", "system"
     };
 
     private static readonly HashSet<string> KnownRemoteAdminTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "anydesk", "teamviewer", "rustdesk", "screenconnect", "vncviewer", "winvnc", "tv_w32",
+        "x11vnc", "tigervnc", "xtigervnc", "x0vncserver", "wayvnc", "xrdp",
         "remotepc", "splashtop", "ammyy", "radmin", "netwire", "remcos", "asyncrat",
         "quasarrat", "njrat", "darkcomet", "warzone", "nanocore", "agenttesla", "redline",
         "vidar", "lumma", "tightvnc", "ultravnc", "nomachine"

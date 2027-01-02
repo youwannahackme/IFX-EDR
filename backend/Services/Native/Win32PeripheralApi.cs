@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -27,8 +30,26 @@ public static class Win32PeripheralApi
     [DllImport("kernel32.dll")]
     private static extern bool GlobalUnlock(IntPtr hMem);
 
-    [DllImport("user32.dll")]
-    public static extern bool LockWorkStation();
+    [DllImport("user32.dll", EntryPoint = "LockWorkStation")]
+    private static extern bool NativeLockWorkStation();
+
+    public static bool LockWorkStation()
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxPeripheralApi.LockWorkStation();
+        }
+
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            return NativeLockWorkStation();
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RAWINPUTDEVICELIST
@@ -68,12 +89,20 @@ public static class Win32PeripheralApi
 
     public static List<ActiveDeviceAccess> GetActivePrivacyDevices()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxPeripheralApi.GetActivePrivacyDevices();
+        }
+
         var list = new List<ActiveDeviceAccess>();
+        if (!OperatingSystem.IsWindows()) return list;
         CheckConsentStore("webcam", list);
         CheckConsentStore("microphone", list);
         return list;
     }
 
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CheckConsentStore(string deviceName, List<ActiveDeviceAccess> results)
     {
         string subKeyPath = $@"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{deviceName}";
@@ -161,7 +190,13 @@ public static class Win32PeripheralApi
     #region Raw Input Keyboards (BadUSB Detection)
     public static List<string> GetConnectedKeyboards()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxPeripheralApi.GetConnectedKeyboards();
+        }
+
         var keyboards = new List<string>();
+        if (!OperatingSystem.IsWindows()) return keyboards;
         uint deviceCount = 0;
         uint structSize = (uint)Marshal.SizeOf<RAWINPUTDEVICELIST>();
 
@@ -406,6 +441,12 @@ public static class Win32PeripheralApi
     #region Clipboard Credential Wiper
     public static string? ReadClipboardText()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxPeripheralApi.ReadClipboardText();
+        }
+
+        if (!OperatingSystem.IsWindows()) return null;
         if (!OpenClipboard(IntPtr.Zero)) return null;
 
         try
@@ -437,6 +478,12 @@ public static class Win32PeripheralApi
 
     public static bool ClearClipboard()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxPeripheralApi.ClearClipboard();
+        }
+
+        if (!OperatingSystem.IsWindows()) return false;
         if (!OpenClipboard(IntPtr.Zero)) return false;
 
         try

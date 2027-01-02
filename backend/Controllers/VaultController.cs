@@ -1,5 +1,9 @@
 using System.Security.AccessControl;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using SysGuard.Backend.Services.Native;
+using SysGuard.Backend.Services.Native.Linux;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -287,6 +291,18 @@ public class VaultController : ControllerBase
 
     public static byte[] LoadOrCreateDpapiKey(string keyPath, out KeyLifecycleState state, out string errorMessage)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return LinuxSecurityApi.LoadOrCreateProtectedKey(keyPath, out state, out errorMessage);
+        }
+
+        return LoadOrCreateDpapiKeyWindows(keyPath, out state, out errorMessage);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[] LoadOrCreateDpapiKeyWindows(string keyPath, out KeyLifecycleState state, out string errorMessage)
+    {
         errorMessage = string.Empty;
         try
         {
@@ -349,8 +365,7 @@ public class VaultController : ControllerBase
 
     private static byte[] GetOrInitializeHmacKey()
     {
-        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        string keyPath = Path.Combine(programData, "SysGuard", "Security", "vault_hmac.key");
+        string keyPath = Path.Combine(PlatformPaths.GetSecurityDirectory(), "vault_hmac.key");
         byte[] key = LoadOrCreateDpapiKey(keyPath, out var state, out var err);
         CurrentKeyLifecycle = state;
         KeyErrorMessage = err;
@@ -366,8 +381,7 @@ public class VaultController : ControllerBase
 
     private static string GetAnchorPath()
     {
-        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        return Path.Combine(programData, "SysGuard", "Security", "chain_anchor.manifest");
+        return Path.Combine(PlatformPaths.GetSecurityDirectory(), "chain_anchor.manifest");
     }
 
     private static string FormatCanonicalUtc(DateTime timestamp)
@@ -407,6 +421,20 @@ public class VaultController : ControllerBase
     }
 
     private static void ApplyStrictFileDacl(string filePath)
+    {
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            LinuxSecurityApi.SecureSensitiveFile(filePath);
+            return;
+        }
+
+        if (!OperatingSystem.IsWindows()) return;
+        ApplyStrictFileDaclWindows(filePath);
+    }
+
+    [SupportedOSPlatform("windows")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ApplyStrictFileDaclWindows(string filePath)
     {
         try
         {
@@ -716,10 +744,10 @@ public class VaultController : ControllerBase
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
             string fullPath = Path.GetFullPath(path);
-            string vaultBase = Path.GetFullPath(overrideVaultRoot ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "SysGuard")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            return fullPath.StartsWith(vaultBase, StringComparison.OrdinalIgnoreCase);
+            string vaultBase = Path.GetFullPath(overrideVaultRoot ?? PlatformPaths.GetAppDataDirectory())
+                .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return fullPath.StartsWith(vaultBase, comparison);
         }
         catch
         {

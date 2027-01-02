@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SysGuard.Backend.Services.Native.Linux;
 
 namespace SysGuard.Backend.Services.Native;
 
@@ -40,6 +41,11 @@ public static class Win32HookApi
     /// </summary>
     public static List<SpywareSuspicion> ScanRawInputKeyloggers(Dictionary<int, string> pidToNameMap)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            return LinuxMemoryScannerApi.ScanInputEventKeyloggers(pidToNameMap);
+        }
+
         return new List<SpywareSuspicion>();
     }
 
@@ -54,7 +60,7 @@ public static class Win32HookApi
 
         foreach (var (pid, name) in pidToNameMap)
         {
-            if (pid <= 4 || pid == Environment.ProcessId) continue;
+            if (PlatformPaths.IsSystemOrKernelPid(pid) || pid == Environment.ProcessId) continue;
 
             if (Win32TrustedBaseline.IsKnownRemoteTool(name))
             {
@@ -73,9 +79,14 @@ public static class Win32HookApi
             else
             {
                 string exePath = Win32ProcessApi.GetProcessExecutablePath(pid);
-                if (!string.IsNullOrEmpty(exePath) &&
+                bool isVolatileTemp = !string.IsNullOrEmpty(exePath) &&
                     (exePath.Contains("\\AppData\\Local\\Temp\\", StringComparison.OrdinalIgnoreCase) ||
-                     exePath.Contains("\\AppData\\Roaming\\", StringComparison.OrdinalIgnoreCase)))
+                     exePath.Contains("\\AppData\\Roaming\\", StringComparison.OrdinalIgnoreCase) ||
+                     exePath.StartsWith("/tmp/", StringComparison.Ordinal) ||
+                     exePath.StartsWith("/var/tmp/", StringComparison.Ordinal) ||
+                     exePath.StartsWith("/dev/shm/", StringComparison.Ordinal));
+
+                if (isVolatileTemp)
                 {
                     if (!Win32TrustedBaseline.IsSystemOrVendorProcess(name) &&
                         !exePath.Contains("\\Microsoft\\", StringComparison.OrdinalIgnoreCase) &&
@@ -88,7 +99,7 @@ public static class Win32HookApi
                             ProcessName = name,
                             ExecutablePath = exePath,
                             ThreatType = "SUSPICIOUS_TEMP_EXECUTION",
-                            Details = $"Heuristic: Unrecognized binary executing from volatile user directory ('{exePath}'). Not proven screen capture; requires inspection.",
+                            Details = $"Heuristic: Unrecognized binary executing from volatile directory ('{exePath}'). Not proven screen capture; requires inspection.",
                             Severity = "Warning",
                             DetectedAt = DateTime.UtcNow
                         });
